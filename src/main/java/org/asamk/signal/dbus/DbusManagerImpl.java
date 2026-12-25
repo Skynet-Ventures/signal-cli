@@ -13,6 +13,7 @@ import org.asamk.signal.manager.api.Device;
 import org.asamk.signal.manager.api.DeviceLinkUrl;
 import org.asamk.signal.manager.api.Group;
 import org.asamk.signal.manager.api.GroupId;
+import org.asamk.signal.manager.api.GroupIdV2;
 import org.asamk.signal.manager.api.GroupInviteLinkUrl;
 import org.asamk.signal.manager.api.GroupMember;
 import org.asamk.signal.manager.api.GroupNotFoundException;
@@ -26,6 +27,7 @@ import org.asamk.signal.manager.api.InvalidDeviceLinkException;
 import org.asamk.signal.manager.api.InvalidStickerException;
 import org.asamk.signal.manager.api.InvalidUsernameException;
 import org.asamk.signal.manager.api.LastGroupAdminException;
+import org.asamk.signal.manager.api.LiveGroup;
 import org.asamk.signal.manager.api.Message;
 import org.asamk.signal.manager.api.MessageEnvelope;
 import org.asamk.signal.manager.api.NonNormalizedPhoneNumberException;
@@ -300,6 +302,11 @@ public class DbusManagerImpl implements Manager {
                 .map(this::getGroup)
                 .filter(g -> groupIds.contains(g.groupId()))
                 .toList();
+    }
+
+    @Override
+    public LiveGroup getLiveGroup(final GroupIdV2 groupId) {
+        throw new UnsupportedOperationException();
     }
 
     @Override

@@ -95,6 +95,32 @@ class GroupV2Helper {
         }
     }
 
+    sealed interface LiveGroupFetchResult {
+
+        record Found(DecryptedGroupResponse response) implements LiveGroupFetchResult {}
+
+        record NotMember() implements LiveGroupFetchResult {}
+    }
+
+    /**
+     * Like getDecryptedGroup, but every failure to get the current state from the server is thrown.
+     */
+    LiveGroupFetchResult getDecryptedGroupStrict(
+            final GroupSecretParams groupSecretParams
+    ) throws IOException, VerificationFailedException, InvalidGroupStateException, InvalidInputException {
+        // Not in the try block, a 403 for the credentials request says nothing about the group membership
+        final var groupsV2AuthorizationString = getGroupAuthForToday(groupSecretParams);
+        try {
+            return new LiveGroupFetchResult.Found(dependencies.getGroupsV2Api()
+                    .getGroup(groupSecretParams, groupsV2AuthorizationString));
+        } catch (NonSuccessfulResponseCodeException e) {
+            if (e.code == 403) {
+                return new LiveGroupFetchResult.NotMember();
+            }
+            throw e;
+        }
+    }
+
     DecryptedGroupJoinInfo getDecryptedGroupJoinInfo(
             GroupMasterKey groupMasterKey,
             GroupLinkPassword password

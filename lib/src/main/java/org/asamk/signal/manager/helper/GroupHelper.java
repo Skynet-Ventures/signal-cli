@@ -11,9 +11,12 @@ import org.asamk.signal.manager.api.GroupPermission;
 import org.asamk.signal.manager.api.GroupSendingNotAllowedException;
 import org.asamk.signal.manager.api.InactiveGroupLinkException;
 import org.asamk.signal.manager.api.LastGroupAdminException;
+import org.asamk.signal.manager.api.LiveGroup;
 import org.asamk.signal.manager.api.NotAGroupMemberException;
 import org.asamk.signal.manager.api.Pair;
 import org.asamk.signal.manager.api.PendingAdminApprovalException;
+import org.asamk.signal.manager.api.ProofRequiredException;
+import org.asamk.signal.manager.api.RateLimitException;
 import org.asamk.signal.manager.api.SendGroupMessageResults;
 import org.asamk.signal.manager.api.SendMessageResult;
 import org.asamk.signal.manager.config.ServiceConfig;
@@ -29,20 +32,26 @@ import org.asamk.signal.manager.util.AttachmentUtils;
 import org.asamk.signal.manager.util.IOUtils;
 import org.asamk.signal.manager.util.Utils;
 import org.signal.core.models.ServiceId;
+import org.signal.core.models.ServiceId.ACI;
 import org.signal.libsignal.zkgroup.InvalidInputException;
+import org.signal.libsignal.zkgroup.VerificationFailedException;
 import org.signal.libsignal.zkgroup.groups.GroupMasterKey;
 import org.signal.libsignal.zkgroup.groups.GroupSecretParams;
 import org.signal.libsignal.zkgroup.groupsend.GroupSendEndorsementsResponse;
 import org.signal.libsignal.zkgroup.profiles.ProfileKey;
+import org.signal.network.exceptions.NonSuccessfulResponseCodeException;
 import org.signal.storageservice.storage.protos.groups.GroupChangeResponse;
+import org.signal.storageservice.storage.protos.groups.Member;
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroup;
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroupChange;
 import org.signal.storageservice.storage.protos.groups.local.DecryptedGroupJoinInfo;
+import org.signal.storageservice.storage.protos.groups.local.DecryptedMember;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.whispersystems.signalservice.api.groupsv2.DecryptedGroupChangeLog;
 import org.whispersystems.signalservice.api.groupsv2.DecryptedGroupResponse;
 import org.whispersystems.signalservice.api.groupsv2.GroupLinkNotActiveException;
+import org.whispersystems.signalservice.api.groupsv2.InvalidGroupStateException;
 import org.whispersystems.signalservice.api.messages.SignalServiceAttachment;
 import org.whispersystems.signalservice.api.messages.SignalServiceAttachmentStream;
 import org.whispersystems.signalservice.api.messages.SignalServiceDataMessage;
@@ -100,6 +109,73 @@ public class GroupHelper {
                 .toList();
         groups.forEach(group -> fillOrUpdateGroup(group, true));
         return groups;
+    }
+
+    /**
+     * Get the group state from the server, never falls back to the stored state.
+     */
+    public LiveGroup getLiveGroup(
+            final GroupIdV2 groupId
+    ) throws IOException, GroupNotFoundException, ProofRequiredException, RateLimitException {
+        if (!(account.getGroupStore().getGroup(groupId) instanceof GroupInfoV2 groupInfoV2)) {
+            throw new GroupNotFoundException(groupId);
+        }
+
+        if (!(fetchLiveGroup(groupInfoV2) instanceof GroupV2Helper.LiveGroupFetchResult.Found(var response))) {
+            groupInfoV2.setPermissionDenied(true);
+            account.getGroupStore().updateGroup(groupInfoV2);
+            return LiveGroup.notMember(groupId);
+        }
+
+        final var group = response.getGroup();
+        final var members = group.members.stream().map(GroupHelper::getAciOrEmpty).toList();
+        final var isMember = members.contains(account.getAci().getRawUuid().toString());
+        final var isComplete = !members.contains("");
+        if (!isMember && !isComplete) {
+            throw new IOException("Unable to determine own membership, group has members without valid ACI");
+        }
+
+        if (isComplete) {
+            handleDecryptedGroupResponse(groupInfoV2, response);
+            storeProfileKeysFromMembers(group);
+        }
+        groupInfoV2.setGroup(group);
+        account.getGroupStore().updateGroup(groupInfoV2);
+        if (!isMember) {
+            return LiveGroup.notMember(groupId);
+        }
+        final var admins = group.members.stream()
+                .filter(m -> m.role == Member.Role.ADMINISTRATOR)
+                .map(GroupHelper::getAciOrEmpty)
+                .toList();
+        return new LiveGroup(groupId, true, group.revision, group.title, members, admins);
+    }
+
+    private GroupV2Helper.LiveGroupFetchResult fetchLiveGroup(
+            final GroupInfoV2 groupInfoV2
+    ) throws IOException, ProofRequiredException, RateLimitException {
+        try {
+            return context.getGroupV2Helper()
+                    .getDecryptedGroupStrict(GroupSecretParams.deriveFromMasterKey(groupInfoV2.getMasterKey()));
+        } catch (org.whispersystems.signalservice.api.push.exceptions.ProofRequiredException e) {
+            throw ProofRequiredException.from(e);
+        } catch (org.whispersystems.signalservice.api.push.exceptions.RateLimitException e) {
+            throw RateLimitException.from(e);
+        } catch (NonSuccessfulResponseCodeException e) {
+            // The group and credentials requests don't use the typed exceptions for all status codes
+            switch (e.code) {
+                case 428 -> throw new IOException("Proof required (HTTP 428), server sent no challenge token", e);
+                case 429 -> throw new RateLimitException(null);
+                default -> throw e;
+            }
+        } catch (VerificationFailedException | InvalidGroupStateException | InvalidInputException e) {
+            throw new IOException("Invalid group state from server: " + e.getClass().getSimpleName(), e);
+        }
+    }
+
+    private static String getAciOrEmpty(final DecryptedMember member) {
+        final var aci = ACI.parseOrNull(member.aciBytes);
+        return aci == null || aci.isUnknown() ? "" : aci.getRawUuid().toString();
     }
 
     public boolean isGroupBlocked(final GroupId groupId) {

@@ -29,6 +29,7 @@ import org.asamk.signal.manager.api.DeviceLimitExceededException;
 import org.asamk.signal.manager.api.DeviceLinkUrl;
 import org.asamk.signal.manager.api.Group;
 import org.asamk.signal.manager.api.GroupId;
+import org.asamk.signal.manager.api.GroupIdV2;
 import org.asamk.signal.manager.api.GroupInviteLinkUrl;
 import org.asamk.signal.manager.api.GroupNotFoundException;
 import org.asamk.signal.manager.api.GroupSendingNotAllowedException;
@@ -41,6 +42,7 @@ import org.asamk.signal.manager.api.InvalidNumberException;
 import org.asamk.signal.manager.api.InvalidStickerException;
 import org.asamk.signal.manager.api.InvalidUsernameException;
 import org.asamk.signal.manager.api.LastGroupAdminException;
+import org.asamk.signal.manager.api.LiveGroup;
 import org.asamk.signal.manager.api.Message;
 import org.asamk.signal.manager.api.MessageEnvelope;
 import org.asamk.signal.manager.api.MessageEnvelope.Sync.MessageRequestResponse;
@@ -53,6 +55,7 @@ import org.asamk.signal.manager.api.PhoneNumberSharingMode;
 import org.asamk.signal.manager.api.PinLockMissingException;
 import org.asamk.signal.manager.api.PinLockedException;
 import org.asamk.signal.manager.api.Profile;
+import org.asamk.signal.manager.api.ProofRequiredException;
 import org.asamk.signal.manager.api.RateLimitException;
 import org.asamk.signal.manager.api.ReceiveConfig;
 import org.asamk.signal.manager.api.Recipient;
@@ -581,6 +584,11 @@ public class ManagerImpl implements Manager {
     @Override
     public List<Group> getGroups(Collection<GroupId> groupIds) {
         return context.getGroupHelper().getGroups(groupIds).stream().map(this::toGroup).toList();
+    }
+
+    @Override
+    public LiveGroup getLiveGroup(GroupIdV2 groupId) throws IOException, GroupNotFoundException, ProofRequiredException, RateLimitException {
+        return context.getGroupHelper().getLiveGroup(groupId);
     }
 
     private Group toGroup(final GroupInfo groupInfo) {
